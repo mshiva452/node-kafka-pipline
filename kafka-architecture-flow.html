@@ -1,0 +1,1325 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>order-event-stream — Interactive Kafka Microservices Flow</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    body {
+      background-color: #070b14;
+      color: #e2e8f0;
+      overflow-x: hidden;
+    }
+
+    /* Subtle architectural dot grid */
+    .bg-grid-pattern {
+      background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+
+    /* Animated flow dash for active links */
+    @keyframes dashFlow {
+      to {
+        stroke-dashoffset: -24;
+      }
+    }
+
+    .conn-path {
+      fill: none;
+      stroke: rgba(100, 116, 139, 0.28);
+      stroke-width: 2;
+      transition: stroke 0.25s ease, stroke-width 0.25s ease, opacity 0.25s ease;
+    }
+
+    .conn-path.highlighted {
+      stroke: #38bdf8;
+      stroke-width: 2.75;
+      stroke-dasharray: 6 6;
+      animation: dashFlow 0.8s linear infinite;
+    }
+
+    .conn-path.dimmed {
+      opacity: 0.16;
+    }
+
+    .conn-path.active-pulse {
+      stroke-width: 3;
+      filter: drop-shadow(0 0 6px currentColor);
+    }
+
+    /* Node card glow & transitions */
+    .arch-node {
+      transition: transform 0.2s ease, box-shadow 0.25s ease, border-color 0.25s ease, opacity 0.25s ease;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .arch-node:hover {
+      transform: translateY(-2px);
+    }
+
+    .arch-node.selected {
+      box-shadow: 0 0 0 2px #38bdf8, 0 12px 30px -6px rgba(56, 189, 248, 0.35);
+    }
+
+    .arch-node.dimmed {
+      opacity: 0.35;
+    }
+
+    @keyframes nodeFlashBlue {
+      0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.8); }
+      100% { box-shadow: 0 0 0 14px rgba(59, 130, 246, 0); }
+    }
+    @keyframes nodeFlashAmber {
+      0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.85); }
+      100% { box-shadow: 0 0 0 14px rgba(245, 158, 11, 0); }
+    }
+    @keyframes nodeFlashEmerald {
+      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.85); }
+      100% { box-shadow: 0 0 0 14px rgba(16, 185, 129, 0); }
+    }
+    @keyframes nodeFlashPurple {
+      0% { box-shadow: 0 0 0 0 rgba(168, 85, 247, 0.85); }
+      100% { box-shadow: 0 0 0 14px rgba(168, 85, 247, 0); }
+    }
+    @keyframes nodeFlashRose {
+      0% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.85); }
+      100% { box-shadow: 0 0 0 14px rgba(244, 63, 94, 0); }
+    }
+
+    .flash-blue { animation: nodeFlashBlue 0.65s ease-out; }
+    .flash-amber { animation: nodeFlashAmber 0.65s ease-out; }
+    .flash-emerald { animation: nodeFlashEmerald 0.65s ease-out; }
+    .flash-purple { animation: nodeFlashPurple 0.65s ease-out; }
+    .flash-rose { animation: nodeFlashRose 0.65s ease-out; }
+
+    .partition-pill {
+      transition: all 0.2s ease;
+    }
+    .partition-pill.lit {
+      background-color: #f59e0b;
+      color: #090d16;
+      border-color: #fcd34d;
+      font-weight: 700;
+      box-shadow: 0 0 12px rgba(245, 158, 11, 0.75);
+      transform: scale(1.06);
+    }
+
+    /* Custom scrollbar for terminal */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.6);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(71, 85, 105, 0.7);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(100, 116, 139, 0.9);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans antialiased selection:bg-sky-500/30 selection:text-sky-200">
+
+  <!-- Top Control Bar -->
+  <header class="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur-md px-4 py-3">
+    <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-3">
+      <!-- Title & Cluster Status -->
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-500/20">
+          <svg class="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm sm:text-base font-bold tracking-tight text-white">order-event-stream</h1>
+            <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+              KRaft Broker :9092
+            </span>
+          </div>
+          <p class="text-xs text-slate-400 hidden sm:block">Event-Driven Microservices Choreography &amp; Consumer Group Fan-Out</p>
+        </div>
+      </div>
+
+      <!-- Interactive Simulation Controls -->
+      <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+        <!-- Trigger Single Order -->
+        <button id="btnSendOrder" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-lg shadow-sky-500/25 transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+          </svg>
+          <span>Send Order Event</span>
+        </button>
+
+        <!-- Auto-Stream Toggle -->
+        <button id="btnAutoStream" class="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700/80 text-xs font-medium transition cursor-pointer">
+          <span id="autoDot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+          <span>Auto-Stream</span>
+        </button>
+
+        <!-- Pause / Step Controls -->
+        <div class="inline-flex items-center rounded-xl bg-slate-900 border border-slate-700/80 p-0.5">
+          <button id="btnPausePlay" title="Pause or Resume Animations" class="px-2.5 py-1.5 rounded-lg hover:bg-slate-800 text-slate-300 text-xs font-medium flex items-center gap-1 transition cursor-pointer">
+            <span id="pauseIcon">⏸</span>
+            <span id="pauseLabel" class="hidden md:inline">Pause</span>
+          </button>
+          <button id="btnStep" title="Advance One Choreography Step (when paused)" class="px-2.5 py-1.5 rounded-lg hover:bg-slate-800 text-slate-300 text-xs font-medium border-l border-slate-800 flex items-center gap-1 transition cursor-pointer">
+            <span>⏭</span>
+            <span class="hidden md:inline">Step</span>
+          </button>
+        </div>
+
+        <!-- Speed Control -->
+        <div class="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700/80">
+          <span class="text-[11px] font-mono text-slate-400">Speed</span>
+          <input id="speedSlider" type="range" min="0.5" max="2.2" step="0.1" value="1" class="w-20 accent-sky-500 cursor-pointer" />
+          <span id="speedValue" class="text-[11px] font-mono text-sky-400 w-7">1.0x</span>
+        </div>
+
+        <!-- RabbitMQ Preview Toggle -->
+        <label class="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800/90 border border-slate-700/80 cursor-pointer select-none">
+          <input id="toggleRabbit" type="checkbox" class="sr-only peer" />
+          <div class="w-8 h-4 bg-slate-700 rounded-full peer peer-checked:bg-rose-500 relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:w-3 after:h-3 after:rounded-full after:transition-all peer-checked:after:translate-x-4"></div>
+          <span class="text-xs font-medium text-slate-300">RabbitMQ Edge</span>
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-5 grid grid-cols-1 xl:grid-cols-12 gap-4">
+
+    <!-- Interactive Diagram Canvas (Left / Top 8 cols) -->
+    <section class="xl:col-span-8 flex flex-col gap-3">
+      <!-- Legend & Stage Banner -->
+      <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-slate-900/80 border border-slate-800/90 text-xs">
+        <div class="flex flex-wrap items-center gap-3 sm:gap-4">
+          <span class="inline-flex items-center gap-1.5 text-slate-300"><span class="w-2.5 h-2.5 rounded-sm bg-rose-500"></span>RabbitMQ Edge</span>
+          <span class="inline-flex items-center gap-1.5 text-slate-300"><span class="w-2.5 h-2.5 rounded-sm bg-sky-500"></span>Producer</span>
+          <span class="inline-flex items-center gap-1.5 text-slate-300"><span class="w-2.5 h-2.5 rounded-sm bg-amber-500"></span>Kafka Topic (3 Partitions)</span>
+          <span class="inline-flex items-center gap-1.5 text-slate-300"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-500"></span>Consumer Group</span>
+          <span class="inline-flex items-center gap-1.5 text-slate-300"><span class="w-2.5 h-2.5 rounded-sm bg-purple-500"></span>Regex Audit Group</span>
+        </div>
+        <div id="stageStatus" class="font-mono text-[11px] text-sky-400 bg-sky-500/10 border border-sky-500/20 px-2.5 py-0.5 rounded-full">
+          Ready — Click "Send Order Event"
+        </div>
+      </div>
+
+      <!-- Scrollable Canvas Container for Mobile/Tablet Responsiveness -->
+      <div class="relative w-full overflow-x-auto rounded-2xl border border-slate-800/90 bg-slate-950/90 bg-grid-pattern shadow-2xl">
+        <div id="diagramStage" class="relative min-w-[940px] h-[640px] p-5">
+          <!-- SVG Connectors & Animated Packet Layer -->
+          <svg id="flowSvg" class="absolute inset-0 w-full h-full pointer-events-none z-10">
+            <defs>
+              <marker id="arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="rgba(148, 163, 184, 0.45)" />
+              </marker>
+              <marker id="arrow-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#38bdf8" />
+              </marker>
+              <filter id="packetGlow" x="-50%" y="-50%" width="200%" height="200%">
+                <feGaussianBlur stdDeviation="3.5" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+            <g id="connectionsLayer"></g>
+            <g id="packetsLayer"></g>
+          </svg>
+
+          <!-- Column Headers -->
+          <div class="relative z-20 grid grid-cols-12 gap-4 text-[11px] font-mono uppercase tracking-wider text-slate-500 mb-3 px-1">
+            <div id="colHeaderEdge" class="col-span-3 hidden">Edge Ingestion</div>
+            <div id="colHeaderProd" class="col-span-3">1. Event Producer</div>
+            <div id="colHeaderBroker" class="col-span-4 text-center">2. Apache Kafka Broker (Topics)</div>
+            <div id="colHeaderCons" class="col-span-5 text-right pr-2">3. Independent Consumer Groups</div>
+          </div>
+
+          <!-- Diagram Node Grid -->
+          <div id="nodesGrid" class="relative z-20 grid grid-cols-12 gap-4 h-[565px] items-center">
+
+            <!-- OPTIONAL COLUMN: RabbitMQ Edge Layer (Hidden by default) -->
+            <div id="rabbitColumn" class="hidden col-span-3 flex flex-col justify-center gap-6 h-full pr-1">
+              <!-- Edge API -->
+              <div id="node-edge-api" data-node="edge-api" class="arch-node rounded-2xl bg-slate-900/95 border border-rose-500/40 p-3.5 shadow-lg">
+                <div class="flex items-center justify-between mb-1.5">
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30">EDGE API</span>
+                  <span class="text-[10px] font-mono text-slate-400">amqplib</span>
+                </div>
+                <h3 class="text-sm font-bold text-white">Checkout Gateway</h3>
+                <p class="text-[11px] font-mono text-slate-400 mt-0.5">edge-producer.ts</p>
+                <div class="mt-2 pt-2 border-t border-slate-800 text-[11px] text-slate-400">
+                  Buffers bursts into AMQP queue
+                </div>
+              </div>
+
+              <!-- RabbitMQ Queue -->
+              <div id="node-rabbit-queue" data-node="rabbit-queue" class="arch-node rounded-2xl bg-slate-900/95 border border-rose-500/50 p-3.5 shadow-lg">
+                <div class="flex items-center justify-between mb-1.5">
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/40">RABBITMQ :5672</span>
+                  <span id="rabbitDepthBadge" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-rose-300">Depth: 0</span>
+                </div>
+                <h3 class="text-sm font-bold text-rose-200 font-mono">incoming-orders</h3>
+                <p class="text-[11px] text-slate-400 mt-1">Durable Queue + Manual <code class="text-rose-300">ack()</code></p>
+              </div>
+
+              <!-- Bridge Service -->
+              <div id="node-rabbit-bridge" data-node="rabbit-bridge" class="arch-node rounded-2xl bg-slate-900/95 border border-sky-500/40 p-3.5 shadow-lg">
+                <div class="flex items-center justify-between mb-1.5">
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/30">RELAY WORKER</span>
+                  <span class="text-[10px] font-mono text-slate-400">prefetch(10)</span>
+                </div>
+                <h3 class="text-sm font-bold text-white">Rabbit &rarr; Kafka Bridge</h3>
+                <p class="text-[11px] font-mono text-slate-400 mt-0.5">rabbit-kafka-bridge.ts</p>
+              </div>
+            </div>
+
+            <!-- COLUMN 1: Producer -->
+            <div id="producerColumn" class="col-span-3 flex flex-col justify-center h-full">
+              <div id="node-order-service" data-node="order-service" class="arch-node rounded-2xl bg-slate-900/95 border border-sky-500/50 p-4 shadow-xl shadow-sky-950/30">
+                <div class="flex items-center justify-between mb-2">
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/30">PRODUCER</span>
+                  <span class="text-[11px] font-mono text-slate-400">producer.ts</span>
+                </div>
+                <h3 class="text-base font-bold text-white">Order Service</h3>
+                <p class="text-xs text-slate-400 mt-1">Emits <code class="text-sky-300 font-mono">OrderEvent</code> keyed by <code class="text-slate-300 font-mono">orderId</code></p>
+                <div class="mt-3 p-2.5 rounded-xl bg-slate-950/90 border border-slate-800 font-mono text-[11px] text-slate-300 space-y-0.5">
+                  <div class="flex justify-between"><span class="text-slate-500">Last ID:</span><span id="prodLastOrder" class="text-sky-400 font-semibold">ORD-2013</span></div>
+                  <div class="flex justify-between"><span class="text-slate-500">Status:</span><span class="text-emerald-400">ORDER_PAID</span></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- COLUMN 2: Kafka Broker Topics -->
+            <div id="brokerColumn" class="col-span-4 flex flex-col justify-between h-full py-2 px-3 rounded-2xl bg-amber-500/[0.03] border border-dashed border-amber-500/25">
+              <!-- Topic 1: order-events -->
+              <div id="node-topic-orders" data-node="topic-orders" class="arch-node rounded-2xl bg-slate-900/95 border border-amber-500/50 p-3.5 shadow-lg">
+                <div class="flex items-center justify-between mb-1.5">
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">TOPIC</span>
+                  <span id="count-topic-orders" class="text-[11px] font-mono text-amber-400">0 msgs</span>
+                </div>
+                <h3 class="text-sm font-bold font-mono text-amber-200">order-events</h3>
+                <div class="grid grid-cols-3 gap-1.5 mt-2.5">
+                  <div id="part-orders-0" class="partition-pill text-center py-1 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-400">P0</div>
+                  <div id="part-orders-1" class="partition-pill text-center py-1 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-400">P1</div>
+                  <div id="part-orders-2" class="partition-pill text-center py-1 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-400">P2</div>
+                </div>
+              </div>
+
+              <!-- Topic 2: inventory-events -->
+              <div id="node-topic-inventory" data-node="topic-inventory" class="arch-node rounded-2xl bg-slate-900/95 border border-amber-500/50 p-3.5 shadow-lg">
+                <div class="flex items-center justify-between mb-1.5">
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">TOPIC</span>
+                  <span id="count-topic-inventory" class="text-[11px] font-mono text-amber-400">0 msgs</span>
+                </div>
+                <h3 class="text-sm font-bold font-mono text-amber-200">inventory-events</h3>
+                <div class="grid grid-cols-3 gap-1.5 mt-2.5">
+                  <div id="part-inventory-0" class="partition-pill text-center py-1 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-400">P0</div>
+                  <div id="part-inventory-1" class="partition-pill text-center py-1 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-400">P1</div>
+                  <div id="part-inventory-2" class="partition-pill text-center py-1 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-400">P2</div>
+                </div>
+              </div>
+
+              <!-- Topic 3: payment-events -->
+              <div id="node-topic-payments" data-node="topic-payments" class="arch-node rounded-2xl bg-slate-900/95 border border-amber-500/50 p-3.5 shadow-lg">
+                <div class="flex items-center justify-between mb-1.5">
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">TOPIC</span>
+                  <span id="count-topic-payments" class="text-[11px] font-mono text-amber-400">0 msgs</span>
+                </div>
+                <h3 class="text-sm font-bold font-mono text-amber-200">payment-events</h3>
+                <div class="grid grid-cols-3 gap-1.5 mt-2.5">
+                  <div id="part-payments-0" class="partition-pill text-center py-1 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-400">P0</div>
+                  <div id="part-payments-1" class="partition-pill text-center py-1 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-400">P1</div>
+                  <div id="part-payments-2" class="partition-pill text-center py-1 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-400">P2</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- COLUMN 3: Consumer Services -->
+            <div id="consumerColumn" class="col-span-5 flex flex-col justify-between h-full py-1">
+              <!-- Notification Service -->
+              <div id="node-notification-service" data-node="notification-service" class="arch-node rounded-2xl bg-slate-900/95 border border-emerald-500/45 p-3 shadow-lg">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">CONSUMER</span>
+                    <h3 class="text-sm font-bold text-white">Notification Service</h3>
+                  </div>
+                  <span class="text-[11px] font-mono text-slate-400">consumer.ts</span>
+                </div>
+                <div class="flex items-center justify-between mt-1.5 text-[11px] font-mono">
+                  <span class="text-emerald-400">Group: notification-group</span>
+                  <span class="text-slate-400">Sub: order-events</span>
+                </div>
+              </div>
+
+              <!-- Inventory Service (Consumer + Producer) -->
+              <div id="node-inventory-service" data-node="inventory-service" class="arch-node rounded-2xl bg-slate-900/95 border border-emerald-500/50 p-3 shadow-lg">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">CONS + PROD</span>
+                    <h3 class="text-sm font-bold text-white">Inventory Service</h3>
+                  </div>
+                  <span class="text-[11px] font-mono text-slate-400">inventory-service.ts</span>
+                </div>
+                <div class="flex items-center justify-between mt-1.5 text-[11px] font-mono">
+                  <span class="text-emerald-400">Group: inventory-group</span>
+                  <span class="text-amber-300">&rarr; STOCK_RESERVED</span>
+                </div>
+              </div>
+
+              <!-- Payment Service (Consumer + Producer) -->
+              <div id="node-payment-service" data-node="payment-service" class="arch-node rounded-2xl bg-slate-900/95 border border-emerald-500/50 p-3 shadow-lg">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">CONS + PROD</span>
+                    <h3 class="text-sm font-bold text-white">Payment Service</h3>
+                  </div>
+                  <span class="text-[11px] font-mono text-slate-400">payment-service.ts</span>
+                </div>
+                <div class="flex items-center justify-between mt-1.5 text-[11px] font-mono">
+                  <span class="text-emerald-400">Group: payment-group</span>
+                  <span class="text-amber-300">&rarr; PAYMENT_SUCCEEDED</span>
+                </div>
+              </div>
+
+              <!-- Analytics Service (Multi-Topic Regex Consumer) -->
+              <div id="node-analytics-service" data-node="analytics-service" class="arch-node rounded-2xl bg-slate-900/95 border border-purple-500/55 p-3 shadow-lg shadow-purple-950/20">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-purple-500/20 text-purple-300 border border-purple-500/40">REGEX AUDIT</span>
+                    <h3 class="text-sm font-bold text-white">Analytics Service</h3>
+                  </div>
+                  <span class="text-[11px] font-mono text-slate-400">analytics-service.ts</span>
+                </div>
+                <div class="flex items-center justify-between mt-1.5 text-[11px] font-mono">
+                  <span class="text-purple-300">Group: analytics-group</span>
+                  <span class="text-slate-300 bg-purple-500/10 px-1.5 py-0.5 rounded border border-purple-500/30">Sub: /-events$/</span>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Panel: Node Inspector & Live TypeScript Terminal (4 cols) -->
+    <aside class="xl:col-span-4 flex flex-col gap-4">
+
+      <!-- Node & Payload Inspector Card -->
+      <div class="rounded-2xl bg-slate-900/90 border border-slate-800/90 p-4 shadow-xl">
+        <div class="flex items-center justify-between mb-2">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-sky-400"></span>
+            <h2 class="text-xs font-mono uppercase tracking-wider text-slate-400 font-semibold">Node &amp; Contract Inspector</h2>
+          </div>
+          <button id="btnClearSelection" class="hidden text-[11px] font-mono text-sky-400 hover:text-sky-300 cursor-pointer">Reset Focus</button>
+        </div>
+
+        <div id="inspectorContent" class="space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <h3 id="inspTitle" class="text-base font-bold text-white">Order Service (Producer)</h3>
+              <p id="inspSubtitle" class="text-xs font-mono text-sky-400">src/producer.ts &bull; clientId: order-event-stream</p>
+            </div>
+            <span id="inspBadge" class="px-2 py-0.5 rounded-md text-[10px] font-mono bg-sky-500/15 text-sky-300 border border-sky-500/30">PRODUCER</span>
+          </div>
+
+          <p id="inspDesc" class="text-xs text-slate-300 leading-relaxed">
+            Click any service or Kafka topic card on the diagram to inspect its consumer group ID, partition routing, and live TypeScript event contract.
+          </p>
+
+          <div>
+            <div class="flex items-center justify-between text-[11px] font-mono text-slate-400 mb-1">
+              <span>Live JSON Payload</span>
+              <span id="inspTopicTag" class="text-amber-400">topic: order-events</span>
+            </div>
+            <pre id="inspPayload" class="p-3 rounded-xl bg-slate-950 border border-slate-800 font-mono text-[11px] text-emerald-300 overflow-x-auto leading-relaxed">{
+  "orderId": "ORD-2013",
+  "item": "Mechanical Keyboard",
+  "amount": 5500,
+  "status": "ORDER_PAID",
+  "timestamp": "2026-11-26T06:37:05.974Z"
+}</pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Terminal Output -->
+      <div class="flex-1 min-h-[300px] flex flex-col rounded-2xl bg-slate-950 border border-slate-800/90 shadow-xl overflow-hidden">
+        <div class="flex items-center justify-between px-4 py-2.5 bg-slate-900/90 border-b border-slate-800">
+          <div class="flex items-center gap-2">
+            <div class="flex items-center gap-1.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-rose-500/80"></span>
+              <span class="w-2.5 h-2.5 rounded-full bg-amber-500/80"></span>
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-500/80"></span>
+            </div>
+            <span class="text-xs font-mono text-slate-300 ml-1">npx tsx src/*.ts — Live Logs</span>
+          </div>
+          <button id="btnClearLogs" class="text-[11px] font-mono text-slate-400 hover:text-white px-2 py-0.5 rounded hover:bg-slate-800 transition cursor-pointer">
+            Clear
+          </button>
+        </div>
+
+        <div id="terminalLogs" class="flex-1 p-3.5 font-mono text-[11.5px] leading-relaxed overflow-y-auto space-y-1.5 max-h-[360px]">
+          <div class="text-slate-500">[System] Kafka 4.4.0 KRaft broker ready on localhost:9092 (3 partitions/topic)</div>
+          <div class="text-emerald-400/90">[Consumer] Listening for OrderEvents on "order-events" (Group: notification-group)...</div>
+          <div class="text-emerald-400/90">[Inventory Service] Listening to "order-events" (Group: inventory-group)...</div>
+          <div class="text-emerald-400/90">[Payment Service] Listening to "inventory-events" (Group: payment-group)...</div>
+          <div class="text-purple-400/90">[Analytics Service] Auditing all "*-events" topics (Group: analytics-group)...</div>
+        </div>
+      </div>
+
+    </aside>
+  </main>
+
+  <script>
+    // =========================================================================
+    // 1. ARCHITECTURE METADATA & SAMPLE PAYLOADS
+    // =========================================================================
+    const NODE_DETAILS = {
+      'edge-api': {
+        title: 'Checkout Gateway (Edge API)',
+        subtitle: 'src/edge-producer.ts • amqplib',
+        badge: 'EDGE API',
+        badgeClass: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+        topicTag: 'queue: incoming-orders',
+        desc: 'Accepts incoming HTTP checkout traffic at the edge and pushes persistent AMQP messages into RabbitMQ to absorb traffic spikes before hitting Kafka.',
+        getPayload: (o) => ({
+          orderId: o.orderId,
+          item: o.item,
+          amount: o.amount,
+          status: 'CREATED',
+          timestamp: o.timestamp,
+        }),
+      },
+      'rabbit-queue': {
+        title: 'RabbitMQ Queue (incoming-orders)',
+        subtitle: 'amqp://localhost:5672 • durable: true',
+        badge: 'AMQP QUEUE',
+        badgeClass: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
+        topicTag: 'routing: default exchange',
+        desc: 'Holds unacknowledged edge orders safely on disk. Messages remain in the queue until the bridge service confirms Kafka persistence and calls channel.ack(msg).',
+        getPayload: (o) => ({
+          queue: 'incoming-orders',
+          persistent: true,
+          messageId: o.orderId,
+          payload: { orderId: o.orderId, item: o.item, amount: o.amount },
+        }),
+      },
+      'rabbit-bridge': {
+        title: 'RabbitMQ → Kafka Bridge',
+        subtitle: 'src/rabbit-kafka-bridge.ts • prefetch(10)',
+        badge: 'RELAY BRIDGE',
+        badgeClass: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+        topicTag: 'incoming-orders → order-events',
+        desc: 'Guarantees at-least-once delivery between brokers: reads from RabbitMQ, writes to Kafka order-events, and acknowledges RabbitMQ only after Kafka confirms.',
+        getPayload: (o) => ({
+          bridge: 'rabbit-to-kafka',
+          ackMode: 'MANUAL_AFTER_KAFKA_COMMIT',
+          forwardedKey: o.orderId,
+          targetTopic: 'order-events',
+        }),
+      },
+      'order-service': {
+        title: 'Order Service (Producer)',
+        subtitle: 'src/producer.ts • DefaultPartitioner',
+        badge: 'PRODUCER',
+        badgeClass: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+        topicTag: 'topic: order-events',
+        desc: 'Publishes strongly typed OrderEvent records to Kafka. Uses orderId as the message key so events for the same order consistently hash to the same partition.',
+        getPayload: (o) => ({
+          orderId: o.orderId,
+          item: o.item,
+          amount: o.amount,
+          status: 'ORDER_PAID',
+          timestamp: o.timestamp,
+        }),
+      },
+      'topic-orders': {
+        title: 'Kafka Topic: order-events',
+        subtitle: '3 Partitions (P0, P1, P2) • Replication Factor: 1',
+        badge: 'KAFKA TOPIC',
+        badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+        topicTag: 'subscribers: 3 consumer groups',
+        desc: 'Primary immutable event log for new orders. Fans out simultaneously to notification-group, inventory-group, and analytics-group without duplicating writes.',
+        getPayload: (o) => ({
+          topic: 'order-events',
+          partition: o.partition,
+          key: o.orderId,
+          value: { orderId: o.orderId, item: o.item, amount: o.amount, status: 'ORDER_PAID' },
+        }),
+      },
+      'topic-inventory': {
+        title: 'Kafka Topic: inventory-events',
+        subtitle: '3 Partitions (P0, P1, P2) • Replication Factor: 1',
+        badge: 'KAFKA TOPIC',
+        badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+        topicTag: 'subscribers: 2 consumer groups',
+        desc: 'Carries stock reservation outcomes emitted by Inventory Service. Consumed independently by Payment Service and Analytics Service.',
+        getPayload: (o) => ({
+          topic: 'inventory-events',
+          partition: o.partition,
+          key: o.orderId,
+          value: {
+            orderId: o.orderId,
+            item: o.item,
+            status: 'STOCK_RESERVED',
+            warehouse: 'BDR-NORTH-01',
+          },
+        }),
+      },
+      'topic-payments': {
+        title: 'Kafka Topic: payment-events',
+        subtitle: '3 Partitions (P0, P1, P2) • Replication Factor: 1',
+        badge: 'KAFKA TOPIC',
+        badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+        topicTag: 'subscribers: analytics-group',
+        desc: 'Records completed payment transactions emitted by Payment Service, closing the choreographed saga.',
+        getPayload: (o) => ({
+          topic: 'payment-events',
+          partition: o.partition,
+          key: o.orderId,
+          value: {
+            orderId: o.orderId,
+            transactionId: o.txnId,
+            amount: o.amount,
+            status: 'PAYMENT_SUCCEEDED',
+          },
+        }),
+      },
+      'notification-service': {
+        title: 'Notification Service',
+        subtitle: 'src/consumer.ts • Group: notification-group',
+        badge: 'CONSUMER GROUP',
+        badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+        topicTag: 'subscribes: order-events',
+        desc: 'Runs in its own consumer group (notification-group) so it receives every order event in parallel with Inventory and Analytics to dispatch customer alerts.',
+        getPayload: (o) => ({
+          groupId: 'notification-group',
+          receivedOrder: o.orderId,
+          action: `Sent confirmation for ${o.item} (Rs. ${o.amount})`,
+        }),
+      },
+      'inventory-service': {
+        title: 'Inventory Service (Consumer + Producer)',
+        subtitle: 'src/inventory-service.ts • Group: inventory-group',
+        badge: 'CONS + PROD',
+        badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+        topicTag: 'order-events → inventory-events',
+        desc: 'Consumes OrderEvents under inventory-group, reserves stock in warehouse BDR-NORTH-01, and emits a new InventoryEvent to trigger downstream payment.',
+        getPayload: (o) => ({
+          orderId: o.orderId,
+          item: o.item,
+          status: 'STOCK_RESERVED',
+          warehouse: 'BDR-NORTH-01',
+          timestamp: o.timestamp,
+        }),
+      },
+      'payment-service': {
+        title: 'Payment Service (Consumer + Producer)',
+        subtitle: 'src/payment-service.ts • Group: payment-group',
+        badge: 'CONS + PROD',
+        badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+        topicTag: 'inventory-events → payment-events',
+        desc: 'Reacts exclusively to STOCK_RESERVED events on inventory-events, processes the Rs. charge, and publishes PAYMENT_SUCCEEDED to payment-events.',
+        getPayload: (o) => ({
+          orderId: o.orderId,
+          transactionId: o.txnId,
+          amount: o.amount,
+          status: 'PAYMENT_SUCCEEDED',
+          timestamp: o.timestamp,
+        }),
+      },
+      'analytics-service': {
+        title: 'Analytics Audit Service',
+        subtitle: 'src/analytics-service.ts • Group: analytics-group',
+        badge: 'REGEX CONSUMER',
+        badgeClass: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
+        topicTag: 'subscribes: /-events$/ (all 3 topics)',
+        desc: 'Uses a regex topic subscription (/-events$/) under analytics-group to capture order-events, inventory-events, and payment-events into a unified audit log.',
+        getPayload: (o) => ({
+          groupId: 'analytics-group',
+          subscriptionRegex: '/-events$/',
+          auditedOrderId: o.orderId,
+          stagesCaptured: ['order-events', 'inventory-events', 'payment-events'],
+        }),
+      },
+    };
+
+    // Connection definitions: [id, fromNodeId, toNodeId, color, label]
+    const CONNECTIONS = [
+      // RabbitMQ optional connections
+      { id: 'c-edge-rabbit', from: 'node-edge-api', to: 'node-rabbit-queue', color: '#fb7185', rabbitOnly: true },
+      { id: 'c-rabbit-bridge', from: 'node-rabbit-queue', to: 'node-rabbit-bridge', color: '#fb7185', rabbitOnly: true },
+      { id: 'c-bridge-order', from: 'node-rabbit-bridge', to: 'node-order-service', color: '#38bdf8', rabbitOnly: true },
+
+      // Core Kafka Pipeline connections
+      { id: 'c-order-topic', from: 'node-order-service', to: 'node-topic-orders', color: '#38bdf8' },
+
+      // Fan-out from order-events (3 consumer groups!)
+      { id: 'c-orders-notif', from: 'node-topic-orders', to: 'node-notification-service', color: '#34d399' },
+      { id: 'c-orders-inv', from: 'node-topic-orders', to: 'node-inventory-service', color: '#34d399' },
+      { id: 'c-orders-ana', from: 'node-topic-orders', to: 'node-analytics-service', color: '#c084fc', curveOffset: -36 },
+
+      // Inventory -> inventory-events
+      { id: 'c-inv-topic', from: 'node-inventory-service', to: 'node-topic-inventory', color: '#fbbf24', reverse: true },
+
+      // Fan-out from inventory-events
+      { id: 'c-inv-pay', from: 'node-topic-inventory', to: 'node-payment-service', color: '#34d399' },
+      { id: 'c-inv-ana', from: 'node-topic-inventory', to: 'node-analytics-service', color: '#c084fc', curveOffset: -18 },
+
+      // Payment -> payment-events
+      { id: 'c-pay-topic', from: 'node-payment-service', to: 'node-topic-payments', color: '#fbbf24', reverse: true },
+
+      // payment-events -> Analytics
+      { id: 'c-pay-ana', from: 'node-topic-payments', to: 'node-analytics-service', color: '#c084fc' },
+    ];
+
+    const SAMPLE_ITEMS = [
+      { item: 'Mechanical Keyboard', amount: 5500 },
+      { item: '27" 4K IPS Monitor', amount: 28900 },
+      { item: 'Ergonomic Wireless Mouse', amount: 3200 },
+      { item: 'USB-C Thunderbolt Dock', amount: 11400 },
+      { item: 'Studio Condenser Mic', amount: 7800 },
+    ];
+
+    // =========================================================================
+    // 2. APPLICATION STATE
+    // =========================================================================
+    const state = {
+      rabbitEnabled: false,
+      autoStream: false,
+      autoTimer: null,
+      paused: false,
+      stepRequested: false,
+      speed: 1.0,
+      selectedNode: 'order-service',
+      topicCounts: {
+        orders: 0,
+        inventory: 0,
+        payments: 0,
+      },
+      latestOrder: {
+        orderId: 'ORD-2013',
+        item: 'Mechanical Keyboard',
+        amount: 5500,
+        partition: 0,
+        txnId: 'TXN-482910',
+        timestamp: '2026-11-26T06:37:05.974Z',
+      },
+      activeAnimations: [],
+    };
+
+    // DOM References
+    const diagramStage = document.getElementById('diagramStage');
+    const connectionsLayer = document.getElementById('connectionsLayer');
+    const packetsLayer = document.getElementById('packetsLayer');
+    const terminalLogs = document.getElementById('terminalLogs');
+    const stageStatus = document.getElementById('stageStatus');
+
+    // =========================================================================
+    // 3. SVG PATH CALCULATION & RENDERING
+    // =========================================================================
+    function getAnchorPoint(el, side) {
+      const stageRect = diagramStage.getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      const xLeft = rect.left - stageRect.left + diagramStage.scrollLeft;
+      const xRight = rect.right - stageRect.left + diagramStage.scrollLeft;
+      const xMid = (xLeft + xRight) / 2;
+      const yTop = rect.top - stageRect.top;
+      const yBottom = rect.bottom - stageRect.top;
+      const yMid = (yTop + yBottom) / 2;
+
+      switch (side) {
+        case 'left': return { x: xLeft, y: yMid };
+        case 'right': return { x: xRight, y: yMid };
+        case 'top': return { x: xMid, y: yTop };
+        case 'bottom': return { x: xMid, y: yBottom };
+        default: return { x: xMid, y: yMid };
+      }
+    }
+
+    function computePathD(conn) {
+      const fromEl = document.getElementById(conn.from);
+      const toEl = document.getElementById(conn.to);
+      if (!fromEl || !toEl) return '';
+
+      // Vertical connections inside RabbitMQ column
+      if (conn.id === 'c-edge-rabbit' || conn.id === 'c-rabbit-bridge') {
+        const p1 = getAnchorPoint(fromEl, 'bottom');
+        const p2 = getAnchorPoint(toEl, 'top');
+        return `M ${p1.x} ${p1.y} L ${p2.x} ${p2.y}`;
+      }
+
+      // Reverse connections (Consumer Services on right -> Kafka Topics in middle)
+      if (conn.reverse) {
+        const p1 = getAnchorPoint(fromEl, 'left');
+        const p2 = getAnchorPoint(toEl, 'right');
+        // Offset Y slightly so return producer line doesn't overlap incoming consumer line
+        const y1 = p1.y + 12;
+        const y2 = p2.y - 8;
+        const dx = Math.abs(p1.x - p2.x) * 0.45;
+        return `M ${p1.x} ${y1} C ${p1.x - dx} ${y1}, ${p2.x + dx} ${y2}, ${p2.x} ${y2}`;
+      }
+
+      // Standard Left -> Right connections
+      const p1 = getAnchorPoint(fromEl, 'right');
+      const p2 = getAnchorPoint(toEl, 'left');
+      const y1 = conn.curveOffset ? p1.y + 8 : p1.y;
+      const y2 = conn.curveOffset ? p2.y + (conn.curveOffset * 0.2) : p2.y;
+      const dx = Math.abs(p2.x - p1.x) * 0.48;
+
+      return `M ${p1.x} ${y1} C ${p1.x + dx} ${y1}, ${p2.x - dx} ${y2}, ${p2.x} ${y2}`;
+    }
+
+    function renderConnections() {
+      connectionsLayer.innerHTML = '';
+      CONNECTIONS.forEach((conn) => {
+        if (conn.rabbitOnly && !state.rabbitEnabled) return;
+
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('id', conn.id);
+        path.setAttribute('d', computePathD(conn));
+        path.setAttribute('class', 'conn-path');
+        path.setAttribute('marker-end', 'url(#arrow-muted)');
+        path.dataset.from = conn.from.replace('node-', '');
+        path.dataset.to = conn.to.replace('node-', '');
+        connectionsLayer.appendChild(path);
+      });
+
+      applyNodeHighlight(state.selectedNode, false);
+    }
+
+    // =========================================================================
+    // 4. ANIMATION ENGINE (SUPPORTS PAUSE, STEP & SPEED)
+    // =========================================================================
+    function sleepControlled(ms) {
+      return new Promise((resolve) => {
+        let elapsed = 0;
+        let lastTime = performance.now();
+
+        function tick(now) {
+          const dt = now - lastTime;
+          lastTime = now;
+
+          if (!state.paused) {
+            elapsed += dt * state.speed;
+          }
+          if (elapsed >= ms) {
+            resolve();
+          } else {
+            requestAnimationFrame(tick);
+          }
+        }
+        requestAnimationFrame(tick);
+      });
+    }
+
+    function waitIfPausedForStep() {
+      if (!state.paused) return Promise.resolve();
+      return new Promise((resolve) => {
+        const check = () => {
+          if (!state.paused || state.stepRequested) {
+            state.stepRequested = false;
+            resolve();
+          } else {
+            requestAnimationFrame(check);
+          }
+        };
+        requestAnimationFrame(check);
+      });
+    }
+
+    function animatePacket(connId, label, color, durationMs = 750) {
+      return new Promise((resolve) => {
+        const pathEl = document.getElementById(connId);
+        if (!pathEl) {
+          resolve();
+          return;
+        }
+
+        const totalLength = pathEl.getTotalLength();
+        pathEl.style.stroke = color;
+        pathEl.classList.add('active-pulse');
+        pathEl.setAttribute('marker-end', 'url(#arrow-active)');
+
+        // Create glowing SVG group with pill + text
+        const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        group.setAttribute('filter', 'url(#packetGlow)');
+
+        const pillWidth = Math.max(54, label.length * 6.5 + 14);
+        const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.setAttribute('x', -pillWidth / 2);
+        rect.setAttribute('y', -11);
+        rect.setAttribute('width', pillWidth);
+        rect.setAttribute('height', 22);
+        rect.setAttribute('rx', 11);
+        rect.setAttribute('fill', '#0f172a');
+        rect.setAttribute('stroke', color);
+        rect.setAttribute('stroke-width', '2');
+
+        const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        text.setAttribute('text-anchor', 'middle');
+        text.setAttribute('dominant-baseline', 'central');
+        text.setAttribute('fill', '#f8fafc');
+        text.setAttribute('font-family', 'JetBrains Mono, monospace');
+        text.setAttribute('font-size', '10');
+        text.setAttribute('font-weight', '600');
+        text.textContent = label;
+
+        group.appendChild(rect);
+        group.appendChild(text);
+        packetsLayer.appendChild(group);
+
+        let progress = 0;
+        let lastTime = performance.now();
+
+        function step(now) {
+          const dt = now - lastTime;
+          lastTime = now;
+
+          if (!state.paused) {
+            progress += (dt * state.speed) / durationMs;
+          }
+
+          const clamped = Math.min(progress, 1);
+          // Smooth easeInOutCubic
+          const eased = clamped < 0.5
+            ? 4 * clamped * clamped * clamped
+            : 1 - Math.pow(-2 * clamped + 2, 3) / 2;
+
+          const pt = pathEl.getPointAtLength(eased * totalLength);
+          group.setAttribute('transform', `translate(${pt.x}, ${pt.y})`);
+
+          if (clamped < 1) {
+            requestAnimationFrame(step);
+          } else {
+            group.remove();
+            pathEl.classList.remove('active-pulse');
+            pathEl.style.stroke = '';
+            pathEl.setAttribute('marker-end', 'url(#arrow-muted)');
+            resolve();
+          }
+        }
+
+        requestAnimationFrame(step);
+      });
+    }
+
+    // =========================================================================
+    // 5. VISUAL FEEDBACK & LOGGING HELPERS
+    // =========================================================================
+    function flashNode(nodeId, colorClass) {
+      const el = document.getElementById(`node-${nodeId}`);
+      if (!el) return;
+      el.classList.remove('flash-blue', 'flash-amber', 'flash-emerald', 'flash-purple', 'flash-rose');
+      void el.offsetWidth; // trigger reflow
+      el.classList.add(colorClass);
+    }
+
+    function highlightPartition(topicKey, partitionIndex) {
+      const pill = document.getElementById(`part-${topicKey}-${partitionIndex}`);
+      if (!pill) return;
+      pill.classList.add('lit');
+      setTimeout(() => pill.classList.remove('lit'), 950);
+    }
+
+    function appendLog(prefix, message, colorClass = 'text-slate-300') {
+      const line = document.createElement('div');
+      line.className = colorClass;
+      const time = new Date().toTimeString().split(' ')[0];
+      line.innerHTML = `<span class="text-slate-600">[${time}]</span> <span class="font-semibold">${prefix}</span> ${message}`;
+      terminalLogs.appendChild(line);
+      terminalLogs.scrollTop = terminalLogs.scrollHeight;
+
+      // Keep terminal fast by capping at 80 lines
+      while (terminalLogs.children.length > 80) {
+        terminalLogs.removeChild(terminalLogs.firstChild);
+      }
+    }
+
+    function setStageText(text) {
+      stageStatus.textContent = text;
+    }
+
+    // =========================================================================
+    // 6. END-TO-END CHOREOGRAPHY SIMULATION
+    // =========================================================================
+    async function triggerOrderFlow() {
+      const orderNum = Math.floor(1000 + Math.random() * 9000);
+      const orderId = `ORD-${orderNum}`;
+      const product = SAMPLE_ITEMS[Math.floor(Math.random() * SAMPLE_ITEMS.length)];
+      const partition = orderNum % 3; // Deterministic partition routing by orderId key
+      const txnId = `TXN-${Math.floor(100000 + Math.random() * 900000)}`;
+      const timestamp = new Date().toISOString();
+
+      const orderCtx = {
+        orderId,
+        item: product.item,
+        amount: product.amount,
+        partition,
+        txnId,
+        timestamp,
+      };
+
+      state.latestOrder = orderCtx;
+      if (state.selectedNode) {
+        updateInspector(state.selectedNode);
+      }
+
+      // Optional Step 0: RabbitMQ Edge Ingestion
+      if (state.rabbitEnabled) {
+        await waitIfPausedForStep();
+        setStageText(`Step 0: Edge API → RabbitMQ (${orderId})`);
+        flashNode('edge-api', 'flash-rose');
+        appendLog('[Edge -> RabbitMQ]', `Queued ${orderId} (${product.item}) into "incoming-orders"`, 'text-rose-300');
+        await animatePacket('c-edge-rabbit', orderId, '#fb7185', 600);
+
+        document.getElementById('rabbitDepthBadge').textContent = 'Depth: 1';
+        flashNode('rabbit-queue', 'flash-rose');
+        await sleepControlled(200);
+
+        await waitIfPausedForStep();
+        setStageText(`Step 0b: RabbitMQ Bridge → Order Service (${orderId})`);
+        await animatePacket('c-rabbit-bridge', 'AMQP', '#fb7185', 550);
+        document.getElementById('rabbitDepthBadge').textContent = 'Depth: 0';
+        flashNode('rabbit-bridge', 'flash-blue');
+        appendLog('[Bridge]', `Forwarded ${orderId} (RabbitMQ -> Kafka) & sent channel.ack()`, 'text-sky-300');
+        await animatePacket('c-bridge-order', orderId, '#38bdf8', 550);
+      }
+
+      // STEP 1: Order Service -> order-events
+      await waitIfPausedForStep();
+      setStageText(`Step 1: Producer → order-events [P${partition}]`);
+      document.getElementById('prodLastOrder').textContent = orderId;
+      flashNode('order-service', 'flash-blue');
+      appendLog(
+        '[Producer]',
+        `Sent OrderEvent: ${orderId} | ${product.item} (Rs. ${product.amount}) -> key="${orderId}"`,
+        'text-sky-300'
+      );
+
+      await animatePacket('c-order-topic', orderId, '#38bdf8', 700);
+
+      state.topicCounts.orders += 1;
+      document.getElementById('count-topic-orders').textContent = `${state.topicCounts.orders} msgs`;
+      flashNode('topic-orders', 'flash-amber');
+      highlightPartition('orders', partition);
+
+      // STEP 2: Parallel Fan-Out from order-events to 3 Consumer Groups
+      await waitIfPausedForStep();
+      setStageText(`Step 2: Parallel Fan-Out to 3 Consumer Groups (${orderId})`);
+      await Promise.all([
+        animatePacket('c-orders-notif', orderId, '#34d399', 750),
+        animatePacket('c-orders-inv', orderId, '#34d399', 750),
+        animatePacket('c-orders-ana', orderId, '#c084fc', 820),
+      ]);
+
+      flashNode('notification-service', 'flash-emerald');
+      flashNode('inventory-service', 'flash-emerald');
+      flashNode('analytics-service', 'flash-purple');
+
+      appendLog(
+        '[Consumer]',
+        `Partition ${partition} | Order ${orderId}: ${product.item} (Rs. ${product.amount}) - ORDER_PAID`,
+        'text-emerald-300'
+      );
+      appendLog(
+        '[Analytics | order-events | P' + partition + ']',
+        `Key=${orderId} -> Audited OrderEvent`,
+        'text-purple-300'
+      );
+      appendLog(
+        '[Inventory Service]',
+        `Checking stock for ${orderId} (${product.item}) in BDR-NORTH-01...`,
+        'text-emerald-300'
+      );
+
+      await sleepControlled(220);
+
+      // STEP 3: Inventory Service -> inventory-events
+      await waitIfPausedForStep();
+      setStageText(`Step 3: Inventory → inventory-events (STOCK_RESERVED)`);
+      await animatePacket('c-inv-topic', 'RESERVED', '#fbbf24', 680);
+
+      state.topicCounts.inventory += 1;
+      document.getElementById('count-topic-inventory').textContent = `${state.topicCounts.inventory} msgs`;
+      flashNode('topic-inventory', 'flash-amber');
+      highlightPartition('inventory', partition);
+      appendLog(
+        '[Inventory Service]',
+        `Emitted STOCK_RESERVED for ${orderId} to "inventory-events"`,
+        'text-amber-300'
+      );
+
+      // STEP 4: Fan-out from inventory-events -> Payment Service & Analytics
+      await waitIfPausedForStep();
+      setStageText(`Step 4: inventory-events → Payment & Analytics`);
+      await Promise.all([
+        animatePacket('c-inv-pay', 'RESERVED', '#34d399', 720),
+        animatePacket('c-inv-ana', 'RESERVED', '#c084fc', 780),
+      ]);
+
+      flashNode('payment-service', 'flash-emerald');
+      flashNode('analytics-service', 'flash-purple');
+      appendLog(
+        '[Analytics | inventory-events | P' + partition + ']',
+        `Key=${orderId} -> Audited STOCK_RESERVED`,
+        'text-purple-300'
+      );
+
+      await sleepControlled(220);
+
+      // STEP 5: Payment Service -> payment-events
+      await waitIfPausedForStep();
+      setStageText(`Step 5: Payment → payment-events (PAYMENT_SUCCEEDED)`);
+      await animatePacket('c-pay-topic', txnId, '#fbbf24', 680);
+
+      state.topicCounts.payments += 1;
+      document.getElementById('count-topic-payments').textContent = `${state.topicCounts.payments} msgs`;
+      flashNode('topic-payments', 'flash-amber');
+      highlightPartition('payments', partition);
+      appendLog(
+        '[Payment Service]',
+        `Charged Rs. ${product.amount} for ${orderId} (${txnId}) -> Emitted "payment-events"`,
+        'text-amber-300'
+      );
+
+      // STEP 6: payment-events -> Analytics Service
+      await waitIfPausedForStep();
+      setStageText(`Step 6: payment-events → Analytics Audit Complete`);
+      await animatePacket('c-pay-ana', 'PAID', '#c084fc', 720);
+      flashNode('analytics-service', 'flash-purple');
+      appendLog(
+        '[Analytics | payment-events | P' + partition + ']',
+        `Key=${orderId} -> Saga Complete (PAYMENT_SUCCEEDED)`,
+        'text-purple-300'
+      );
+
+      setStageText(`Completed Saga for ${orderId} ✓`);
+    }
+
+    // =========================================================================
+    // 7. NODE SELECTION & INSPECTOR LOGIC
+    // =========================================================================
+    function updateInspector(nodeKey) {
+      const info = NODE_DETAILS[nodeKey];
+      if (!info) return;
+
+      document.getElementById('inspTitle').textContent = info.title;
+      document.getElementById('inspSubtitle').textContent = info.subtitle;
+      const badge = document.getElementById('inspBadge');
+      badge.textContent = info.badge;
+      badge.className = `px-2 py-0.5 rounded-md text-[10px] font-mono border ${info.badgeClass}`;
+      document.getElementById('inspTopicTag').textContent = info.topicTag;
+      document.getElementById('inspDesc').textContent = info.desc;
+      document.getElementById('inspPayload').textContent = JSON.stringify(
+        info.getPayload(state.latestOrder),
+        null,
+        2
+      );
+    }
+
+    function applyNodeHighlight(nodeKey, highlightPaths = true) {
+      const allNodes = document.querySelectorAll('.arch-node');
+      const allPaths = document.querySelectorAll('.conn-path');
+      const clearBtn = document.getElementById('btnClearSelection');
+
+      if (!nodeKey || !highlightPaths) {
+        allNodes.forEach((n) => n.classList.remove('selected', 'dimmed'));
+        allPaths.forEach((p) => p.classList.remove('highlighted', 'dimmed'));
+        if (nodeKey) {
+          const activeEl = document.getElementById(`node-${nodeKey}`);
+          if (activeEl) activeEl.classList.add('selected');
+        }
+        return;
+      }
+
+      clearBtn.classList.remove('hidden');
+      const connectedNodeIds = new Set([nodeKey]);
+
+      allPaths.forEach((p) => {
+        const isConnected = p.dataset.from === nodeKey || p.dataset.to === nodeKey;
+        if (isConnected) {
+          p.classList.add('highlighted');
+          p.classList.remove('dimmed');
+          connectedNodeIds.add(p.dataset.from);
+          connectedNodeIds.add(p.dataset.to);
+        } else {
+          p.classList.remove('highlighted');
+          p.classList.add('dimmed');
+        }
+      });
+
+      allNodes.forEach((n) => {
+        const id = n.dataset.node;
+        n.classList.toggle('selected', id === nodeKey);
+        n.classList.toggle('dimmed', !connectedNodeIds.has(id));
+      });
+    }
+
+    document.querySelectorAll('.arch-node').forEach((nodeEl) => {
+      nodeEl.addEventListener('click', () => {
+        const key = nodeEl.dataset.node;
+        state.selectedNode = key;
+        updateInspector(key);
+        applyNodeHighlight(key, true);
+      });
+    });
+
+    document.getElementById('btnClearSelection').addEventListener('click', () => {
+      document.getElementById('btnClearSelection').classList.add('hidden');
+      applyNodeHighlight(state.selectedNode, false);
+    });
+
+    // =========================================================================
+    // 8. CONTROLS & LAYOUT TOGGLES
+    // =========================================================================
+    document.getElementById('btnSendOrder').addEventListener('click', () => {
+      triggerOrderFlow();
+    });
+
+    // Auto-stream toggle
+    const btnAutoStream = document.getElementById('btnAutoStream');
+    const autoDot = document.getElementById('autoDot');
+    btnAutoStream.addEventListener('click', () => {
+      state.autoStream = !state.autoStream;
+      if (state.autoStream) {
+        btnAutoStream.classList.add('border-emerald-500/60', 'text-emerald-300', 'bg-emerald-500/10');
+        autoDot.classList.replace('bg-slate-500', 'bg-emerald-400');
+        autoDot.classList.add('animate-ping');
+        triggerOrderFlow();
+        state.autoTimer = setInterval(() => {
+          if (!state.paused) triggerOrderFlow();
+        }, 3400);
+      } else {
+        btnAutoStream.classList.remove('border-emerald-500/60', 'text-emerald-300', 'bg-emerald-500/10');
+        autoDot.classList.replace('bg-emerald-400', 'bg-slate-500');
+        autoDot.classList.remove('animate-ping');
+        clearInterval(state.autoTimer);
+      }
+    });
+
+    // Pause / Resume
+    const btnPausePlay = document.getElementById('btnPausePlay');
+    btnPausePlay.addEventListener('click', () => {
+      state.paused = !state.paused;
+      document.getElementById('pauseIcon').textContent = state.paused ? '▶' : '⏸';
+      document.getElementById('pauseLabel').textContent = state.paused ? 'Resume' : 'Pause';
+      if (state.paused) {
+        setStageText('Paused — Click "Step" or "Resume"');
+      }
+    });
+
+    // Step button
+    document.getElementById('btnStep').addEventListener('click', () => {
+      if (!state.paused) {
+        state.paused = true;
+        document.getElementById('pauseIcon').textContent = '▶';
+        document.getElementById('pauseLabel').textContent = 'Resume';
+      }
+      state.stepRequested = true;
+    });
+
+    // Speed slider
+    const speedSlider = document.getElementById('speedSlider');
+    speedSlider.addEventListener('input', (e) => {
+      state.speed = parseFloat(e.target.value);
+      document.getElementById('speedValue').textContent = `${state.speed.toFixed(1)}x`;
+    });
+
+    // Clear logs
+    document.getElementById('btnClearLogs').addEventListener('click', () => {
+      terminalLogs.innerHTML = '<div class="text-slate-500">[System] Console cleared. Ready for events...</div>';
+    });
+
+    // Toggle RabbitMQ Edge Column
+    document.getElementById('toggleRabbit').addEventListener('change', (e) => {
+      state.rabbitEnabled = e.target.checked;
+      const rabbitCol = document.getElementById('rabbitColumn');
+      const prodCol = document.getElementById('producerColumn');
+      const brokerCol = document.getElementById('brokerColumn');
+      const consCol = document.getElementById('consumerColumn');
+
+      const hEdge = document.getElementById('colHeaderEdge');
+      const hProd = document.getElementById('colHeaderProd');
+      const hBroker = document.getElementById('colHeaderBroker');
+      const hCons = document.getElementById('colHeaderCons');
+
+      if (state.rabbitEnabled) {
+        diagramStage.classList.replace('min-w-[940px]', 'min-w-[1180px]');
+        rabbitCol.classList.remove('hidden');
+        hEdge.classList.remove('hidden');
+
+        // Rebalance 12-col grid: Edge(3) + Prod(2) + Broker(3) + Cons(4)
+        hEdge.className = 'col-span-3';
+        hProd.className = 'col-span-2';
+        hBroker.className = 'col-span-3 text-center';
+        hCons.className = 'col-span-4 text-right pr-2';
+
+        prodCol.className = 'col-span-2 flex flex-col justify-center h-full';
+        brokerCol.className = 'col-span-3 flex flex-col justify-between h-full py-2 px-2.5 rounded-2xl bg-amber-500/[0.03] border border-dashed border-amber-500/25';
+        consCol.className = 'col-span-4 flex flex-col justify-between h-full py-1';
+
+        appendLog('[System]', 'RabbitMQ Edge Ingestion layer enabled (Edge API -> incoming-orders -> Bridge)', 'text-rose-300');
+      } else {
+        diagramStage.classList.replace('min-w-[1180px]', 'min-w-[940px]');
+        rabbitCol.classList.add('hidden');
+        hEdge.classList.add('hidden');
+
+        // Restore 12-col grid: Prod(3) + Broker(4) + Cons(5)
+        hProd.className = 'col-span-3';
+        hBroker.className = 'col-span-4 text-center';
+        hCons.className = 'col-span-5 text-right pr-2';
+
+        prodCol.className = 'col-span-3 flex flex-col justify-center h-full';
+        brokerCol.className = 'col-span-4 flex flex-col justify-between h-full py-2 px-3 rounded-2xl bg-amber-500/[0.03] border border-dashed border-amber-500/25';
+        consCol.className = 'col-span-5 flex flex-col justify-between h-full py-1';
+
+        appendLog('[System]', 'Switched to direct Kafka Producer mode', 'text-slate-400');
+      }
+
+      // Recompute SVG paths after grid reflow
+      requestAnimationFrame(() => renderConnections());
+    });
+
+    // =========================================================================
+    // 9. INITIALIZATION & RESIZE OBSERVER
+    // =========================================================================
+    window.addEventListener('resize', renderConnections);
+    window.addEventListener('load', () => {
+      updateInspector('order-service');
+      renderConnections();
+      // Trigger an initial demonstration flow shortly after load
+      setTimeout(() => {
+        triggerOrderFlow();
+      }, 650);
+    });
+  </script>
+</body>
+</html>
